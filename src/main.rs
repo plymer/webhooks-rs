@@ -132,6 +132,8 @@ fn build_routes() -> (Route, Vec<String>) {
 
 #[tokio::main] // this allows async for main()
 async fn main() {
+
+    dotenvy::dotenv().ok();
     let (routes, route_paths) = build_routes();
     let port = resolve_port();
     let host = resolve_host();
