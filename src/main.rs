@@ -1,5 +1,9 @@
+mod sanity_webhook;
+
+use crate::sanity_webhook::{SIGNATURE_HEADER_NAME, assert_valid_request, resolve_webhook_secret};
 use std::net::Ipv4Addr;
 use tokio::process::Command;
+use warp::http::StatusCode;
 use warp::{Filter, Reply};
 
 type Route = warp::filters::BoxedFilter<(warp::reply::Response,)>;
@@ -50,33 +54,68 @@ async fn build_blog() {
         .arg("build")
         .current_dir(blog_path)
         .output()
-        .await
-        .expect("Failed to execute pnpm");
+        .await;
 
-    if output.status.success() {
-        println!("Blog successfully rebuilt");
-    } else {
-        eprintln!("Build failed: {}", String::from_utf8_lossy(&output.stderr))
+    match output {
+        Ok(completed) if completed.status.success() => {
+            println!("Blog successfully rebuilt");
+        }
+        Ok(completed) => {
+            eprintln!(
+                "Build failed: {}",
+                String::from_utf8_lossy(&completed.stderr)
+            )
+        }
+        Err(error) => {
+            eprintln!("Failed to execute pnpm: {error}");
+        }
     }
 }
 
 fn build_routes() -> (Route, Vec<String>) {
     // GET /hello/warp => 200 OK with body "Hello, warp!"
+    let ryan_webhook_secret = resolve_webhook_secret();
+
     let hello = warp::path!("hello" / String)
         .map(|name| format!("Hello, {}!", name).into_response())
         .boxed();
-    let ryan = warp::path("ryan")
+    let ryan = warp::post()
+        .and(warp::path("ryan"))
         .and(warp::path::end())
-        .map(|| "You have hit the /ryan endpoint, begin rebuilding the blog".into_response())
+        .and(warp::header::optional::<String>(SIGNATURE_HEADER_NAME))
+        .and(warp::body::bytes())
+        .then(move |signature: Option<String>, body: bytes::Bytes| {
+            let ryan_webhook_secret = ryan_webhook_secret.clone();
+            async move {
+                let payload = String::from_utf8_lossy(body.as_ref()).into_owned();
+                match assert_valid_request(&payload, signature.as_deref(), &ryan_webhook_secret) {
+                    Ok(()) => {
+                        build_blog().await;
+                        warp::reply::with_status("Valid webhook signature", StatusCode::OK)
+                            .into_response()
+                    }
+                    Err(error) => {
+                        let status_code = error.status_code();
+                        warp::reply::with_status(error.into_message(), status_code).into_response()
+                    }
+                }
+            }
+        })
         .boxed();
 
-    let dave = warp::path("dave")
-        .and(warp::path::end())
-        .map(|| "Hit the /dave endpoint, doing nothing yet".into_response())
-        .boxed();
+    // let dave = warp::post()
+    //     .and(warp::path("dave"))
+    //     .and(warp::path::end())
+    //     .and(warp::header::optional::<String>(SIGNATURE_HEADER_NAME))
+    //     .and(warp::body::bytes())
+    //     .map(|| "Hit the /dave endpoint, doing nothing yet".into_response())
+    //     .boxed();
 
-    let routes: Vec<(Route, &str)> =
-        vec![(hello, "/hello/:name"), (ryan, "/ryan"), (dave, "/dave")];
+    let routes: Vec<(Route, &str)> = vec![
+        (hello, "/hello/:name"),
+        (ryan, "/ryan"),
+        // (dave, "/dave")
+    ];
     let route_paths = routes
         .iter()
         .map(|(_, path)| (*path).to_string())
