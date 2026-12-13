@@ -1,9 +1,11 @@
 use std::net::Ipv4Addr;
+use tokio::process::Command;
 use warp::{Filter, Reply};
 
 type Route = warp::filters::BoxedFilter<(warp::reply::Response,)>;
 const DEFAULT_PORT: u16 = 3333;
 const DEFAULT_HOST: &str = "127.0.0.1";
+const DEFAULT_BLOG_PATH: &str = "/var/www/ryanpimiskern.com";
 
 fn resolve_port() -> u16 {
     // use match to check if the env var key exists
@@ -32,6 +34,29 @@ fn resolve_host() -> String {
             eprintln!("Missing WEBHOOK_HOST env var, falling back to {DEFAULT_HOST}");
             DEFAULT_HOST.to_string()
         }
+    }
+}
+
+async fn build_blog() {
+    let blog_path = match std::env::var("DEFAULT_BLOG_PATH") {
+        Ok(resolved_path) => resolved_path,
+        Err(_) => {
+            eprintln!("Missing DEFAULT_BLOG_PATH env var, falling back to {DEFAULT_BLOG_PATH}");
+            DEFAULT_BLOG_PATH.to_string()
+        }
+    };
+
+    let output = Command::new("pnpm")
+        .arg("build")
+        .current_dir(blog_path)
+        .output()
+        .await
+        .expect("Failed to execute pnpm");
+
+    if output.status.success() {
+        println!("Blog successfully rebuilt");
+    } else {
+        eprintln!("Build failed: {}", String::from_utf8_lossy(&output.stderr))
     }
 }
 
