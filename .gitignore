@@ -1,2 +1,4 @@
 /target
 .env
+*-linux-x86_64
+*-linux-x86_64.tar.gz
