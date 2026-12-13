@@ -1,6 +1,39 @@
+use std::net::Ipv4Addr;
 use warp::{Filter, Reply};
 
 type Route = warp::filters::BoxedFilter<(warp::reply::Response,)>;
+const DEFAULT_PORT: u16 = 3333;
+const DEFAULT_HOST: &str = "127.0.0.1";
+
+fn resolve_port() -> u16 {
+    // use match to check if the env var key exists
+    match std::env::var("WEBHOOK_PORT") {
+        // if it exists, try to parse it as a u16 port number
+        Ok(raw_port) => match raw_port.parse::<u16>() {
+            Ok(port) => port, // return the value as a valid port number
+            Err(error) => {
+                eprintln!(
+                    "Invalid PORT value '{raw_port}' ({error}); falling back to {DEFAULT_PORT}"
+                );
+                DEFAULT_PORT // fallback to the default port if parsing fails
+            }
+        },
+        Err(_) => {
+            eprintln!("Missing WEBHOOK_PORT env var, falling back to {DEFAULT_PORT}");
+            DEFAULT_PORT
+        } // fallback to the default port if the environment variable is not set
+    }
+}
+
+fn resolve_host() -> String {
+    match std::env::var("WEBHOOK_HOST") {
+        Ok(resolved_host) => resolved_host,
+        Err(_) => {
+            eprintln!("Missing WEBHOOK_HOST env var, falling back to {DEFAULT_HOST}");
+            DEFAULT_HOST.to_string()
+        }
+    }
+}
 
 fn build_routes() -> Route {
     // GET /hello/warp => 200 OK with body "Hello, warp!"
@@ -28,9 +61,12 @@ fn build_routes() -> Route {
 #[tokio::main] // this allows async for main()
 async fn main() {
     let routes = build_routes();
-
-    let port = 3333;
+    let port = resolve_port();
+    let host = resolve_host();
+    let ip: Ipv4Addr = host
+        .parse()
+        .expect("WEBHOOK_HOST must be a valid IPv4 address");
 
     println!("Server running at http://localhost:{port}");
-    warp::serve(routes).run(([127, 0, 0, 1], port)).await;
+    warp::serve(routes).run((ip.octets(), port)).await;
 }
