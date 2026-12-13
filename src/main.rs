@@ -35,7 +35,7 @@ fn resolve_host() -> String {
     }
 }
 
-fn build_routes() -> Route {
+fn build_routes() -> (Route, Vec<String>) {
     // GET /hello/warp => 200 OK with body "Hello, warp!"
     let hello = warp::path!("hello" / String)
         .map(|name| format!("Hello, {}!", name).into_response())
@@ -50,23 +50,34 @@ fn build_routes() -> Route {
         .map(|| "Hit the /dave endpoint, doing nothing yet".into_response())
         .boxed();
 
-    let routes: Vec<Route> = vec![hello, ryan, dave];
+    let routes: Vec<(Route, &str)> =
+        vec![(hello, "/hello/:name"), (ryan, "/ryan"), (dave, "/dave")];
+    let route_paths = routes
+        .iter()
+        .map(|(_, path)| (*path).to_string())
+        .collect::<Vec<_>>();
 
-    routes
+    let combined_routes = routes
         .into_iter()
-        .reduce(|combined, route| combined.or(route).unify().boxed())
-        .expect("at least one route must be configured")
+        .map(|(route, _)| route)
+        .reduce(|acc, route| acc.or(route).unify().boxed())
+        .expect("at least one route must be configured");
+
+    (combined_routes, route_paths)
 }
 
 #[tokio::main] // this allows async for main()
 async fn main() {
-    let routes = build_routes();
+    let (routes, route_paths) = build_routes();
     let port = resolve_port();
     let host = resolve_host();
     let ip: Ipv4Addr = host
         .parse()
         .expect("WEBHOOK_HOST must be a valid IPv4 address");
 
-    println!("Server running at http://localhost:{port}");
+    println!(
+        "Server running at http://localhost:{port} | routes: {}",
+        route_paths.join(", ")
+    );
     warp::serve(routes).run((ip.octets(), port)).await;
 }
